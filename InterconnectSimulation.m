@@ -2,172 +2,219 @@ clc;
 clear variables;
 close all;
 
-% --- 1. Transmission Line Parameters ---
-R_total = 0;
-C_total = 1e-12;
-L_total = 2.5e-9;
-l = 1e-3;
+% SINGLE INTERCONNECT MODEL
+% Overall component values
+R_total = 0; % Total Resistance of Interconnect
+C_total = 1e-12; % Total Capacitance of Interconnect
+L_total = 2.5e-9; % Total Inductance of Interconnect
+l = 1e-3; % length of interconnect
 
-R = R_total / l;
-L = L_total / l;
-C = C_total / l;
+% Component values per unit length
+R = R_total/l; 
+C = C_total/l;
+L = L_total/l;
+G = 0; % Conductance, I'm not using this for my model, but it is here if someone wants to
 
-% Phase velocity and frequency
-vp = 1 / sqrt(L * C);
-f = 1e9;
-tflight = l/vp;
+% Phase velocity
+vp = 1/sqrt(L*C);
 
-Z_intrinsic = sqrtm((R + 2i*pi*f*L) / (2i*pi*f*C));
-disp(['Intrinsic Impedance Z0 = ', num2str(real(Z_intrinsic)), ' + ', num2str(imag(Z_intrinsic)), 'i Ohms']);
+f = 1e9; % Signal frequency
+tflight = l/vp; % Time of flight
+disp("Time of Flight");
+disp(tflight);
+Z0 = sqrt((R + 2i*pi*f*L_total)/(2i*pi*f*C_total)); % Interconnect inherent impedance
+disp("Z0");
+disp(Z0);
 
-% --- 2. Grid & Time Discretization ---
-n_sec = 30;
-dz = l / n_sec;
-dt = dz / (vp);
-time = 0:dt:1/f;
+% model setup
+n_sec = 20; % number of sections
+dz = l/n_sec; % length of each section 
+dt = dz/(5*vp); 
+time = 0:dt:3/f; 
 n_t = length(time);
-
-voltage = zeros(n_sec + 1, n_t); 
+voltage = zeros(n_sec+1, n_t); 
 current = zeros(n_sec, n_t);
 
-% Terminal Resistances
-Rs = 0;
-Rl = inf;
-
-% --- 3. Source Waveform (1D Vector Fix) ---
+% Source voltage definition
 Vs = zeros(1, n_t);
-tedge = dt;
-tcycle = 1/f;
-fracduty = tflight/tcycle;
+tedge = 20*dt;
+tcycle = 1/f; % f is sample frequency
+fracduty = 0.5;
 
-for i = 1:1/(dt*f)
+delay = 50e-12;
+idxdelay = round(delay/dt);
+
+for i = 1:n_t - idxdelay
     t_val = time(i);
     if mod(t_val, tcycle) <= tedge
-        Vs(i) = mod(t_val, tcycle) / tedge;
+        Vs(i+idxdelay) = mod(t_val, tcycle) / tedge;
     elseif mod(t_val, tcycle) <= tcycle*fracduty
-        Vs(i) = 1.0;
+        Vs(i+idxdelay) = 1.0;
     elseif mod(t_val, tcycle) <= tcycle*fracduty + tedge
-        Vs(i) = (tcycle*fracduty + tedge - mod(t_val, tcycle)) / tedge;
+        Vs(i+idxdelay) = (tcycle*fracduty + tedge - mod(t_val, tcycle))/tedge;
     end
 end
 
-% --- 4. Scalar Precomputations ---
-LRp = L + R * (dt / 2);
-LRn = L - R * (dt / 2);
-load_mat = C * dz + dt / (2 * Rl);
+Vs = 5*Vs;
 
-% --- 5. FDTD Time-Marching Loop ---
-for t = 1:n_t - 1 
-    % Update currents (Branches 1 to n_sec)
+% Source and load parameters (scalar for single interconnect)
+Rs = 0;
+Rl = real(Z0); % Matched resistive load (use real part so time-domain stays real)
+
+% Ladder update coefficients
+LRp = L + R*dt/2;
+LRn = L - R*dt/2;
+CGp = C + G*dt/2;
+CGn = C - G*dt/2;
+
+load_coeff = C*dz + (1/Rl)*dt/2;
+
+% Solving loop for ladder model
+for t = 1:n_t-1 
+    % Update currents
     for k = 1:n_sec
-        dV = voltage(k+1, t) - voltage(k, t);
-        current(k, t+1) = (LRn * current(k, t) - (dt / dz) * dV) / LRp;
+        current(k,t+1) = (LRn*current(k,t) - dt*(voltage(k+1,t) - voltage(k,t))/dz) / LRp;
     end
-    
-    % Update interior voltages (Nodes 2 to n_sec)
+    % Update voltages
     for k = 2:n_sec
-        dI = current(k, t+1) - current(k-1, t+1);
-        voltage(k, t+1) = voltage(k, t) - (dt / (C * dz)) * dI;
+        voltage(k,t+1) = (CGn*voltage(k,t) - dt*(current(k,t+1) - current(k-1,t+1))/dz) / CGp;
     end
-    
-    % Source boundary voltage (Node 1 - Instantaneous KVL)
-    voltage(1, t+1) = Vs(t+1) - Rs * current(1, t+1);
-    
-    % Load boundary voltage (Node n_sec + 1)
-    voltage(end, t+1) = voltage(end, t) + ...
-        (dt * (current(end, t+1) - voltage(end, t) / Rl)) / load_mat;
+    % Source boundary condition
+    voltage(1,t+1) = Vs(t+1) - Rs*current(1,t+1);
+    % Load boundary condition
+    voltage(end,t+1) = voltage(end,t) + (dt*(current(end,t+1) - voltage(end,t)/Rl)) / load_coeff;
 end
 
-% --- 6. Plotting Block ---
-figure('Name', 'Single Interconnect Simulation', 'NumberTitle', 'off');
-plot(time * 1e9, Vs, 'k:', 'LineWidth', 1.5, 'DisplayName', 'Source Signal (V_s)'); hold on;
-plot(time * 1e9, voltage(1, :), 'g-', 'LineWidth', 1.5, 'DisplayName', 'Input Node V(1)');
-plot(time * 1e9, voltage(end, :), 'b-', 'LineWidth', 1.5, 'DisplayName', sprintf('Output Node V(%d)', n_sec + 1));
+%% Interactive Interconnect Node Voltage Explorer
+num_nodes = n_sec + 1;
+x_mm = (0:n_sec) * dz * 1e3;       % Spatial coordinate along line (mm)
+t_ns = time * 1e9;                 % Time vector (ns)
+peak_v = max(abs(voltage), [], 2)'; % Peak |V| at every node (1 x num_nodes)
 
-xlabel('Time (ns)');
-ylabel('Voltage (V)');
-title(sprintf('Single Line Wave Propagation (%d-Section Asymmetric Ladder)', n_sec));
-legend('Location', 'northeast');
-grid on;
+fig = figure('Name', 'Interconnect Node Voltage Explorer', ...
+             'NumberTitle', 'off', 'Color', 'w', 'Position', [150 150 950 620]);
 
-% =========================================================================
-% CURRENT & IMPEDANCE ANALYSIS PLOTTING BLOCK
-% =========================================================================
+% --- Top Panel: Clickable Interconnect Bar & Nodes ---
+ax_map = subplot(2, 1, 1);
+hold(ax_map, 'on');
+colormap(ax_map, 'turbo');
 
-% --- 1. Compute Dynamic Input Impedance Zin(t) ---
-I_input = current(1, :);
-V_input = voltage(1, :);
-Z_in = V_input ./ I_input;
+% Draw interconnect bar
+plot(ax_map, [x_mm(1), x_mm(end)], [1, 1], '-', ...
+     'Color', [0.75 0.75 0.75], 'LineWidth', 3, 'PickableParts', 'none');
 
-% Mask out divide-by-zero artifacts when current is near zero
-I_thresh = 1e-4; % 100 uA threshold
-Z_in(abs(I_input) < I_thresh) = NaN;
+% Draw n_sec + 1 clickable nodes colored by peak voltage
+scatter(ax_map, x_mm, ones(1, num_nodes), 55, peak_v, ...
+        'filled', 'PickableParts', 'none');
 
-% --- 2. Compute Spatial Profile Snapshot at Peak Signal Arrival ---
-[~, t_snap_idx] = max(voltage(end, :)); % Time index when far-end reaches max voltage
-t_snap_val = time(t_snap_idx) * 1e9;
+% Highlight marker for currently selected node(s)
+h_sel = plot(ax_map, x_mm(1), 1, 'ko', 'MarkerSize', 11, ...
+             'LineWidth', 2, 'PickableParts', 'none');
 
-z_nodes_v = (0:n_sec) * dz * 1e3;          % Voltage node locations (mm)
-z_nodes_i = ((1:n_sec) - 0.5) * dz * 1e3;  % Current node half-step locations (mm)
+cb = colorbar(ax_map);
+cb.Label.String = 'Peak |Voltage| (V)';
+% Prevent warning if peak_v is uniform across all nodes
+if min(peak_v) == max(peak_v)
+    clim(ax_map, [min(peak_v) - 0.1, max(peak_v) + 0.1]);
+end
+yticks(ax_map, 1);
+yticklabels(ax_map, {'Line 1'});
+ylim(ax_map, [0.5, 1.5]);
+xlim(ax_map, [x_mm(1) - 0.02, x_mm(end) + 0.02]);
+xlabel(ax_map, 'Position along interconnect (mm)');
+title(ax_map, 'Click any node to inspect V(t) | Shift/Right-click to compare | Left/Right arrows to step');
+grid(ax_map, 'on');
 
-V_snap = voltage(:, t_snap_idx);
-I_snap = current(:, t_snap_idx);
+% --- Bottom Panel: Voltage vs. Time Waveform ---
+ax_plot = subplot(2, 1, 2);
+grid(ax_plot, 'on');
 
-% Average adjacent voltage nodes to align spatially with interleaved current nodes
-V_at_I_nodes = 0.5 * (V_snap(1:end-1) + V_snap(2:end));
-Z_spatial = V_at_I_nodes ./ I_snap;
-Z_spatial(abs(I_snap) < I_thresh) = NaN;
+% Clear button for overlaid comparisons
+uicontrol(fig, 'Style', 'pushbutton', 'String', 'Reset Selection', ...
+          'Units', 'normalized', 'Position', [0.83 0.94 0.13 0.04], ...
+          'Callback', @(~, ~) onClear(fig));
 
-% --- 3. Figure 1: Current & Dynamic Input Impedance over Time ---
-figure('Name', 'Current and Input Impedance Dynamics', 'NumberTitle', 'off');
+% Store state on the figure and attach callbacks
+data.voltage   = voltage;
+data.t_ns      = t_ns;
+data.x_mm      = x_mm;
+data.num_nodes = num_nodes;
+data.selected  = 1; % Default: Node 1 (driven input)
+data.ax_map    = ax_map;
+data.ax_plot   = ax_plot;
+data.highlight = h_sel;
+fig.UserData   = data;
 
-% Subplot A: Current Waveforms at Input, Mid, and Load
-subplot(2,1,1);
-mid_idx = ceil(n_sec / 2);
-plot(time * 1e9, current(1, :) * 1e3, 'g-', 'LineWidth', 1.5, ...
-    'DisplayName', 'Input Current I(1)'); hold on;
-plot(time * 1e9, current(mid_idx, :) * 1e3, 'm--', 'LineWidth', 1.5, ...
-    'DisplayName', sprintf('Mid-Line Current I(%d)', mid_idx));
-plot(time * 1e9, current(end, :) * 1e3, 'b-', 'LineWidth', 1.5, ...
-    'DisplayName', sprintf('Load Current I(%d)', n_sec));
-xlabel('Time (ns)');
-ylabel('Current (mA)');
-title('Line Current Waveforms at Key Locations');
-legend('Location', 'northeast');
-grid on;
+ax_map.ButtonDownFcn    = @(~, evt) onMapClick(fig, evt);
+fig.WindowKeyPressFcn   = @(~, evt) onKeyPress(fig, evt);
 
-% Subplot B: Dynamic Input Impedance Zin(t)
-subplot(2,1,2);
-plot(time * 1e9, Z_in, 'r-', 'LineWidth', 1.5, 'DisplayName', 'Transient Z_{in}(t)'); hold on;
-yline(real(Z_intrinsic), 'k--', 'LineWidth', 1.2, ...
-    'DisplayName', sprintf('Z_0 Intrinsic (%.1f \\Omega)', real(Z_intrinsic)));
-xlabel('Time (ns)');
-ylabel('Impedance (\Omega)');
-title('Dynamic Input Impedance Z_{in}(t) = V_{in}(t) / I_{in}(t)');
-legend('Location', 'northeast');
-grid on;
+updateView(fig);
 
-% --- 4. Figure 2: Spatial Voltage, Current, and Discrete Impedance Snapshot ---
-figure('Name', 'Spatial Line Snapshot', 'NumberTitle', 'off');
+%% Helper Functions
+function onMapClick(fig, evt)
+    data = fig.UserData;
+    pt = evt.IntersectionPoint;
+    [~, node_idx] = min(abs(data.x_mm - pt(1)));
 
-% Subplot A: Spatial Voltage and Current Profiles
-subplot(2,1,1);
-yyaxis left
-plot(z_nodes_v, V_snap, 'b-o', 'LineWidth', 1.5, 'MarkerSize', 4);
-ylabel('Voltage (V)');
-yyaxis right
-plot(z_nodes_i, I_snap * 1e3, 'r-s', 'LineWidth', 1.5, 'MarkerSize', 4);
-ylabel('Current (mA)');
-xlabel('Line Position z (mm)');
-title(sprintf('Spatial Profiles along Line at t = %.3f ns', t_snap_val));
-grid on;
+    if strcmp(fig.SelectionType, 'normal')
+        data.selected = node_idx;
+    else
+        % Shift-click or right-click toggles/adds traces for comparison
+        exists = (data.selected == node_idx);
+        if any(exists) && numel(data.selected) > 1
+            data.selected(exists) = [];
+        elseif ~any(exists)
+            data.selected = [data.selected, node_idx];
+        end
+    end
 
-% Subplot B: Spatial Discrete Impedance Profile Z(z)
-subplot(2,1,2);
-stem(z_nodes_i, Z_spatial, 'm', 'LineWidth', 1.5, 'MarkerFaceColor', 'm'); hold on;
-yline(real(Z_intrinsic), 'k--', 'LineWidth', 1.2, 'DisplayName', 'Z_0 Intrinsic');
-xlabel('Line Position z (mm)');
-ylabel('Local Impedance (\Omega)');
-title(sprintf('Discrete Local Line Impedance Z(z_k) at t = %.3f ns', t_snap_val));
-legend('Location', 'northeast');
-grid on;
+    fig.UserData = data;
+    updateView(fig);
+end
+
+function onKeyPress(fig, evt)
+    data = fig.UserData;
+    curr = data.selected(end);
+    switch evt.Key
+        case 'rightarrow'
+            curr = min(curr + 1, data.num_nodes);
+        case 'leftarrow'
+            curr = max(curr - 1, 1);
+        otherwise
+            return;
+    end
+    data.selected = curr;
+    fig.UserData = data;
+    updateView(fig);
+end
+
+function onClear(fig)
+    data = fig.UserData;
+    data.selected = data.selected(1);
+    fig.UserData = data;
+    updateView(fig);
+end
+
+function updateView(fig)
+    data = fig.UserData;
+    sel = data.selected;
+
+    % Update highlight rings on the bar diagram
+    set(data.highlight, 'XData', data.x_mm(sel), 'YData', ones(size(sel)));
+
+    % Redraw voltage waveforms
+    cla(data.ax_plot);
+    hold(data.ax_plot, 'on');
+    for r = 1:numel(sel)
+        N = sel(r);
+        v_trace = data.voltage(N, :);
+        plot(data.ax_plot, data.t_ns, v_trace, 'LineWidth', 1.5, ...
+             'DisplayName', sprintf('Node %d (x = %.3f mm)', N, data.x_mm(N)));
+    end
+    hold(data.ax_plot, 'off');
+    grid(data.ax_plot, 'on');
+    xlabel(data.ax_plot, 'Time (ns)');
+    ylabel(data.ax_plot, 'Voltage (V)');
+    title(data.ax_plot, 'Node Voltage Over Time');
+    legend(data.ax_plot, 'show', 'Location', 'best');
+end

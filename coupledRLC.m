@@ -62,7 +62,7 @@ disp("Z0");
 disp(Z0);
 
 % model setup
-n_sec = 50; % number of sections
+n_sec = 20; % number of sections
 dz = l/n_sec; % length of each section 
 dt = dz/(5*vp); 
 time = 0:dt:3/f; 
@@ -78,9 +78,10 @@ tcycle4 = 1/f;
 fracduty1 = 0.5;
 fracduty4 = 0.5;
 
-delay1 = 250*dt;
+constdelay = 50e-12;
+delay1 = constdelay;
 idxdelay1 = round(delay1/dt);
-delay4 = 0;
+delay4 = constdelay + 1/(4*f);
 idxdelay4 = round(delay4/dt);
 
 for i = 1:n_t - idxdelay1
@@ -105,7 +106,9 @@ for i = 1:n_t - idxdelay4
         Vs(4,i+idxdelay4) = (tcycle4*fracduty4 + tedge - mod(t_val, tcycle4))/tedge;
     end
 end
-Vs(2,:) = 1 - Vs(4,:);
+Vs(2,:) = Vs(4,:);
+
+Vs = 5*Vs;
 
 s = 2*pi*1i*f;
 Zsys_mat = sqrtm((R_mat/s + L_mat)*C_mat)/C_mat;
@@ -113,8 +116,8 @@ disp("Zsys_mat");
 disp(Zsys_mat);
 
 % Source and load parameters
-Rs_mat = eye(n_cic);
-Rl_mat = 50*eye(n_cic);
+Rs_mat = 0;
+Rl_mat = Zsys_mat;
 Rl_inv_mat = inv(Rl_mat);
 
 % Ladder update matrices
