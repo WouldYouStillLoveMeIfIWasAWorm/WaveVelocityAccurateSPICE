@@ -28,7 +28,7 @@ disp(Z0);
 
 % model setup
 n_sec = 20; % number of sections
-dz = l/n_sec; % length of each section 
+dz = l/n_sec; % length of each section
 dt = dz/(5*vp); 
 time = 0:dt:3/f; 
 n_t = length(time);
@@ -54,8 +54,6 @@ for i = 1:n_t - idxdelay
         Vs(i+idxdelay) = (tcycle*fracduty + tedge - mod(t_val, tcycle))/tedge;
     end
 end
-
-Vs = 5*Vs;
 
 % Source and load parameters (scalar for single interconnect)
 Rs = 0;
