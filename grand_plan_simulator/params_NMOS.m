@@ -1,4 +1,4 @@
-function [Ids, gmf, gmr, gmbf, gmbr, gds, Cgs, Cgd, Cgb, Csb, Cdb] = eval_NMOS(Vg, Varg_d, Varg_s, Vb, W, L)
+function [Ids, gmf, gmr, gmbf, gmbr, gds, Cgs, Cgd, Cgb, Csb, Cdb] = params_NMOS(Vg, Varg_d, Varg_s, Vb, W, L)
 
     % default arguments
     if nargin < 5
